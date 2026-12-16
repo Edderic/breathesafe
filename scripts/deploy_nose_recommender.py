@@ -48,17 +48,34 @@ def main():
     parser.add_argument('--environment', choices=['staging', 'production'], required=True)
     parser.add_argument('--image-uri', required=True)
     parser.add_argument('--record', type=Path, required=True)
+    parser.add_argument('--production-data-for-staging', action='store_true',
+                        help='Validate production training input while publishing only staging artifacts')
     args = parser.parse_args()
+    if args.production_data_for_staging and args.environment != 'staging':
+        parser.error('--production-data-for-staging requires --environment staging')
     bucket = 'breathesafe' if args.environment == 'production' else 'breathesafe-staging'
     function = 'mask-recommender-' + args.environment
     pointer_key = 'mask_recommender/models/custom_latest.json'
     client = boto3.client('lambda', config=Config(read_timeout=1000, retries={'max_attempts': 0}))
     s3 = boto3.client('s3', region_name='us-east-2' if args.environment == 'staging' else 'us-east-1')
-    old_image = client.get_function(FunctionName=function)['Code']['ResolvedImageUri']
+    function_state = client.get_function(FunctionName=function)
+    old_image = function_state['Code']['ResolvedImageUri']
+    training_base_url = function_state['Configuration'].get('Environment', {}).get('Variables', {}).get(
+        'BREATHESAFE_BASE_URL') or ('https://www.breathesafe.xyz' if args.environment == 'production'
+                                  else 'https://staging.breathesafe.xyz')
+    training_auth = {}
+    if args.production_data_for_staging:
+        variables = client.get_function_configuration(FunctionName='mask-recommender-production')[
+            'Environment']['Variables']
+        token = variables.get('MASK_RECOMMENDER_INTERNAL_API_TOKEN')
+        if not token:
+            raise RuntimeError('Production training API token is not configured')
+        training_auth = {'internal_api_token': token}
+        training_base_url = 'https://www.breathesafe.xyz'
     old_pointer = read_pointer(s3, bucket, pointer_key)
     record = {'environment': args.environment, 'function': function,
               'previous_image': old_image, 'previous_pointer': json.loads(old_pointer) if old_pointer else None,
-              'new_image': args.image_uri, 'status': 'prepared'}
+              'new_image': args.image_uri, 'training_base_url': training_base_url, 'status': 'prepared'}
 
     def save():
         args.record.write_text(json.dumps(record, indent=2) + '\n')
@@ -79,11 +96,10 @@ def main():
         save()
         # Uses the function's existing service credentials; does not print them.
         invoke({'method': 'train', 'environment': args.environment,
-                'base_url': 'https://www.breathesafe.xyz' if args.environment == 'production'
-                else 'https://staging.breathesafe.xyz',
+                'base_url': training_base_url,
                 'model_type': 'custom_lr', 'nose_model': 'latent_nose_v1',
                 'epochs': 200, 'learning_rate': 0.01, 'retrain_with_full': True,
-                'class_reweight': False, 'raise_on_error': True})
+                'class_reweight': False, 'raise_on_error': True, **training_auth})
         pointer = json.loads(s3.get_object(Bucket=bucket, Key=pointer_key)['Body'].read())
         metadata = json.loads(s3.get_object(Bucket=bucket, Key=pointer['metadata_key'])['Body'].read())
         if metadata.get('nose_model') != 'latent_nose_v1':

@@ -7,6 +7,15 @@ builds the combined training/inference image, updates only the selected Lambda,
 and trains `custom_lr` with `latent_nose_v1`. Dispatch `target_env=staging` first,
 then production from the same reviewed commit. The Lambda environment is preserved;
 no Rails deployment or database migration is needed for this model update.
+The deployment reads `BREATHESAFE_BASE_URL` from the selected Lambda configuration.
+Staging uses `S3_BUCKET_REGION=us-east-2`. Its model pointer is bootstrapped when
+absent; permission errors still stop deployment. The release workflow validates
+staging with `--production-data-for-staging`: authenticated production training
+input, with outputs isolated in the private staging bucket. This avoids the
+staging web app’s obsolete export authentication. The API token is obtained
+through AWS and passed only in the encrypted Lambda request, never printed or
+included in deployment records. The service account credentials already match
+between the two Lambdas. This flag is rejected for production deployment.
 
 The workflow verifies saved and loaded model metadata and checks that changing
 nose length while keeping total perimeter constant changes per-mask scores.

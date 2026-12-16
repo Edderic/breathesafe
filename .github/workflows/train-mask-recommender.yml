@@ -72,7 +72,11 @@ jobs:
       - name: Deploy, train shared nose model, and verify inference
         run: |
           pip install boto3
-          python scripts/deploy_nose_recommender.py --environment "$TARGET_ENV" --image-uri "$IMAGE_URI" --record deployment-record.json
+          TRAINING_OPTIONS=()
+          if [ "$TARGET_ENV" = staging ]; then
+            TRAINING_OPTIONS+=(--production-data-for-staging)
+          fi
+          python scripts/deploy_nose_recommender.py --environment "$TARGET_ENV" --image-uri "$IMAGE_URI" --record deployment-record.json "${TRAINING_OPTIONS[@]}"
       - name: Preserve deployment and rollback record
         if: always()
         uses: actions/upload-artifact@v4

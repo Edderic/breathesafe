@@ -45,3 +45,13 @@ def test_empty_staging_pointer_is_supported_but_access_denial_is_not_hidden():
     s3.get_object.side_effect = ClientError({'Error': {'Code': 'AccessDenied'}}, 'GetObject')
     with pytest.raises(ClientError):
         deploy.read_pointer(s3, 'staging', 'pointer')
+
+
+def test_staging_validation_flag_is_rejected_for_production(monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, 'argv', ['deploy', '--environment', 'production',
+                        '--image-uri', 'unused', '--record', 'unused',
+                        '--production-data-for-staging'])
+    with pytest.raises(SystemExit) as error:
+        deploy.main()
+    assert error.value.code == 2
