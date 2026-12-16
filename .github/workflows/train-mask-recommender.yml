@@ -29,7 +29,7 @@ jobs:
       - name: Install test dependencies
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install pytest boto3 pandas numpy scikit-learn matplotlib requests moto[s3] pyarrow tqdm
+          pip install pytest boto3 pandas numpy scikit-learn matplotlib requests moto[s3] pyarrow tqdm flask
       - name: Test recommender training and inference
         env:
           PYTHONPATH: python
