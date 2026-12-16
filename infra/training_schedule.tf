@@ -70,6 +70,7 @@ resource "aws_scheduler_schedule" "training" {
       environment       = "production"
       base_url          = "https://www.breathesafe.xyz"
       model_type        = "custom_lr"
+      nose_model        = "latent_nose_v1"
       epochs            = 200
       learning_rate     = 0.01
       retrain_with_full = true

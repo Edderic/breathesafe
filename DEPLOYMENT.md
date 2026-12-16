@@ -1,5 +1,24 @@
 # Deployment Guide
 
+## Shared nose-feature recommender deployment
+
+`Train Mask Recommender v2` (`train-mask-recommender.yml`) tests the recommender,
+builds the combined training/inference image, updates only the selected Lambda,
+and trains `custom_lr` with `latent_nose_v1`. Dispatch `target_env=staging` first,
+then production from the same reviewed commit. The Lambda environment is preserved;
+no Rails deployment or database migration is needed for this model update.
+
+The workflow verifies saved and loaded model metadata and checks that changing
+nose length while keeping total perimeter constant changes per-mask scores.
+It records the previous image digest and model pointer in a deployment artifact;
+failed deployments restore both. Weekly EventBridge training runs in the updated
+Lambda and defaults to `latent_nose_v1`; Terraform also states that choice
+explicitly. CLI and Rails training use the same default. `nose_model=none` remains
+an explicit research/rollback option, and `style_nose_v2` remains opt-in.
+
+The sections below include historical app-pipeline instructions; use the focused
+workflow above for this recommender update.
+
 ## Heroku Stack
 
 The staging (`breathesafe-staging`) and production (`breathesafe`) apps target
