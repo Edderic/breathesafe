@@ -10,6 +10,7 @@ from pathlib import Path
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 
 def decode_response(response):
@@ -33,6 +34,15 @@ def score_change(first, second):
     return {'compared_scores': len(differences), 'max_absolute_score_change': max(differences)}
 
 
+def read_pointer(s3, bucket, key):
+    try:
+        return s3.get_object(Bucket=bucket, Key=key)['Body'].read()
+    except ClientError as error:
+        if error.response['Error']['Code'] in ('NoSuchKey', '404'):
+            return None
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--environment', choices=['staging', 'production'], required=True)
@@ -43,11 +53,11 @@ def main():
     function = 'mask-recommender-' + args.environment
     pointer_key = 'mask_recommender/models/custom_latest.json'
     client = boto3.client('lambda', config=Config(read_timeout=1000, retries={'max_attempts': 0}))
-    s3 = boto3.client('s3')
+    s3 = boto3.client('s3', region_name='us-east-2' if args.environment == 'staging' else 'us-east-1')
     old_image = client.get_function(FunctionName=function)['Code']['ResolvedImageUri']
-    old_pointer = s3.get_object(Bucket=bucket, Key=pointer_key)['Body'].read()
+    old_pointer = read_pointer(s3, bucket, pointer_key)
     record = {'environment': args.environment, 'function': function,
-              'previous_image': old_image, 'previous_pointer': json.loads(old_pointer),
+              'previous_image': old_image, 'previous_pointer': json.loads(old_pointer) if old_pointer else None,
               'new_image': args.image_uri, 'status': 'prepared'}
 
     def save():
@@ -78,7 +88,7 @@ def main():
         metadata = json.loads(s3.get_object(Bucket=bucket, Key=pointer['metadata_key'])['Body'].read())
         if metadata.get('nose_model') != 'latent_nose_v1':
             raise RuntimeError('Published model metadata does not identify latent_nose_v1')
-        if metadata['timestamp'] == record['previous_pointer'].get('timestamp'):
+        if metadata['timestamp'] == (record['previous_pointer'] or {}).get('timestamp'):
             raise RuntimeError('Training did not publish a new model')
         warmed = invoke({'method': 'warmup'})
         if warmed['model']['timestamp'] != metadata['timestamp']:
@@ -98,9 +108,13 @@ def main():
         record['status'] = 'rolling_back'
         save()
         # Restore the pointer before loading the prior image, then refresh caches.
-        s3.put_object(Bucket=bucket, Key=pointer_key, Body=old_pointer, ContentType='application/json')
+        if old_pointer is None:
+            s3.delete_object(Bucket=bucket, Key=pointer_key)
+        else:
+            s3.put_object(Bucket=bucket, Key=pointer_key, Body=old_pointer, ContentType='application/json')
         update_image(old_image)
-        invoke({'method': 'warmup'})
+        if old_pointer is not None:
+            invoke({'method': 'warmup'})
         record['status'] = 'rolled_back'
         save()
         raise

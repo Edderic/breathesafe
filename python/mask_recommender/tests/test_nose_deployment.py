@@ -34,3 +34,14 @@ def test_lambda_http_failure_cannot_be_treated_as_success():
     response = {'Payload': io.BytesIO(json.dumps({'statusCode': 500, 'body': '{}'}).encode())}
     with pytest.raises(RuntimeError, match='status 500'):
         deploy.decode_response(response)
+
+
+def test_empty_staging_pointer_is_supported_but_access_denial_is_not_hidden():
+    from unittest.mock import Mock
+    from botocore.exceptions import ClientError
+    s3 = Mock()
+    s3.get_object.side_effect = ClientError({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
+    assert deploy.read_pointer(s3, 'staging', 'pointer') is None
+    s3.get_object.side_effect = ClientError({'Error': {'Code': 'AccessDenied'}}, 'GetObject')
+    with pytest.raises(ClientError):
+        deploy.read_pointer(s3, 'staging', 'pointer')
